@@ -1,26 +1,28 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 
-// ── Season Map: ตารางทั้งปี (12 เดือน) · ตารางรายเดือน · นัดที่กำลังจะถึง — ธีมเดียวกับ Quest Board
+// ── ปฏิทินแบบดูง่าย: แถบเลือกเดือน · ตารางเดือน (จอใหญ่) / รายการ (มือถือ) · วันนี้ + เร็ว ๆ นี้ · เพิ่มนัด
 const MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
 const MSHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
-const DOW = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัส', 'ศุกร์', 'เสาร์'];
-const DOW1 = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+const DOW = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+const DOWFULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
 const KINDS = ['งาน', 'ส่วนตัว', 'วันหยุด'];
 const KCLS = { งาน: 'work', ส่วนตัว: 'life', วันหยุด: 'hol' };
-const KICON = { งาน: '💼', ส่วนตัว: '🎮', วันหยุด: '🎌' };
 
 const pad = (n) => String(n).padStart(2, '0');
-const iso = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
 const be = (y) => y + 543;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const diffDays = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 const dow = (d) => new Date(`${d}T12:00:00Z`).getUTCDay();
 const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
-const thaiDate = (d) => `${DOW[dow(d)]} ${Number(d.slice(8))} ${MSHORT[Number(d.slice(5, 7)) - 1]}`;
-// ช่องวันในตารางเดือน เริ่มอาทิตย์ — เติมวันเดือนก่อน/หลังให้ครบสัปดาห์
+const nice = (d) => `${DOWFULL[dow(d)]} ${Number(d.slice(8))} ${MSHORT[Number(d.slice(5, 7)) - 1]}`;
+const when = (today, d) => {
+  const n = diffDays(today, d);
+  return n === 0 ? 'วันนี้' : n === 1 ? 'พรุ่งนี้' : n < 0 ? `${-n} วันก่อน` : `อีก ${n} วัน`;
+};
+// ช่องวันในตารางเดือน เริ่มอาทิตย์ — เติมวันเดือนข้างเคียงให้ครบสัปดาห์
 function monthCells(y, m) {
-  const first = iso(y, m, 1);
+  const first = `${y}-${pad(m)}-01`;
   const start = addDays(first, -dow(first));
   const weeks = Math.ceil((dow(first) + daysIn(y, m)) / 7);
   return Array.from({ length: weeks * 7 }, (_, i) => addDays(start, i));
@@ -28,9 +30,10 @@ function monthCells(y, m) {
 
 export default function Calendar({ initial, startMonth, today, apiKey, botName }) {
   const [events, setEvents] = useState(initial);
-  const [ym, setYm] = useState(startMonth); // 'YYYY-MM' ที่กำลังดู
+  const [ym, setYm] = useState(startMonth);
   const [loadedYear, setLoadedYear] = useState(Number(startMonth.slice(0, 4)));
-  const [pick, setPick] = useState(null); // วันที่ที่เลือก (เปิดแผงแก้)
+  const [pick, setPick] = useState(startMonth === today.slice(0, 7) ? today : null);
+  const [adding, setAdding] = useState(false);
   const [err, setErr] = useState('');
   const [draft, setDraft] = useState({ title: '', date: today, time: '', kind: 'งาน' });
   const y = Number(ym.slice(0, 4));
@@ -49,7 +52,6 @@ export default function Calendar({ initial, startMonth, today, apiKey, botName }
   };
   const reload = async (year = y) => setEvents((await api('GET', null, `?year=${year}`)).events);
 
-  // เลื่อนข้ามปี → โหลดปีนั้น
   useEffect(() => {
     if (y !== loadedYear) {
       setLoadedYear(y);
@@ -68,16 +70,20 @@ export default function Calendar({ initial, startMonth, today, apiKey, botName }
     setYm(`${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`);
     setPick(null);
   };
+  const openDay = (d) => {
+    setPick(d);
+    setDraft((x) => ({ ...x, date: d }));
+  };
   const add = async (e) => {
     e.preventDefault();
     if (!draft.title.trim()) return;
     try {
       await api('POST', draft);
       setDraft({ ...draft, title: '', time: '' });
-      const ny = Number(draft.date.slice(0, 4));
-      if (ny === y) await reload();
+      setAdding(false);
       setYm(draft.date.slice(0, 7));
       setPick(draft.date);
+      await reload(Number(draft.date.slice(0, 4)));
     } catch (e2) {
       setErr(e2.message);
     }
@@ -96,249 +102,257 @@ export default function Calendar({ initial, startMonth, today, apiKey, botName }
     setEvents((xs) => xs.map((x) => (x.id === ev.id ? { ...x, ...change } : x)));
     try {
       await api('PATCH', { id: ev.id, ...change });
-      if (change.date) reload();
     } catch (e) {
       setErr(e.message);
       reload();
     }
   };
 
-  // นัดที่กำลังจะถึง 30 วัน (ของปีที่โหลดอยู่ + ข้ามปีไม่ได้ดึง — พอสำหรับมุมมองนี้)
-  const upcoming = events.filter((e) => e.date >= today && diffDays(today, e.date) <= 30);
-  const next = upcoming.find((e) => e.kind !== 'วันหยุด');
-  const monthEvents = events.filter((e) => e.date.startsWith(ym));
-  const busyDays = new Set(monthEvents.filter((e) => e.kind !== 'วันหยุด').map((e) => e.date)).size;
-  const dash = (p) => `${p}${apiKey ? `?key=${apiKey}` : ''}`;
+  const todays = byDate[today] || [];
+  const soon = events.filter((e) => e.date > today && diffDays(today, e.date) <= 14);
+  const monthList = events.filter((e) => e.date.startsWith(ym));
+  const monthDays = [...new Set(monthList.map((e) => e.date))];
+  const link = (p) => `${p}${apiKey ? `?key=${apiKey}` : ''}`;
 
   return (
-    <main className="sm">
+    <main className="cal">
       <style>{CSS}</style>
-      <div className="bg" aria-hidden />
 
-      {/* ── HUD */}
-      <header className="hud panel">
+      {/* ── หัว */}
+      <header className="top">
         <div>
-          <p className="tagline">{botName} · SEASON MAP</p>
-          <h1>ตารางของคุณเกม <span>ปี {be(y)}</span></h1>
-          <p className="sub">
-            {next
-              ? <>⚔️ ภารกิจถัดไป: <b>{next.title}</b> · {diffDays(today, next.date) === 0 ? 'วันนี้' : `อีก ${diffDays(today, next.date)} วัน`} ({thaiDate(next.date)}{next.time ? ` ${next.time}` : ''})</>
-              : 'ยังไม่มีนัดใน 30 วันข้างหน้า'}
-          </p>
-        </div>
-        <div className="stats">
-          <div className="stat"><b>📅 {monthEvents.filter((e) => e.kind !== 'วันหยุด').length}</b><span>นัดเดือนนี้</span></div>
-          <div className="stat"><b>🔥 {busyDays}</b><span>วันที่ไม่ว่าง</span></div>
-          <div className="stat"><b>🎌 {monthEvents.filter((e) => e.kind === 'วันหยุด').length}</b><span>วันหยุด</span></div>
+          <p className="eyebrow">{botName}</p>
+          <h1>ตารางของฉัน</h1>
         </div>
         <nav className="links">
-          <a href={dash('/board')}>📜 Quest Board</a>
-          <a href={dash('/dashboard')}>🗺️ กลุ่ม</a>
+          <a href={link('/board')}>บอร์ดงาน</a>
+          <a href={link('/dashboard')}>กลุ่ม</a>
+          <button className="primary" onClick={() => setAdding(!adding)}>{adding ? 'ปิด' : '+ เพิ่มนัด'}</button>
         </nav>
       </header>
 
-      {/* ── ทั้งปี */}
-      <section className="year">
-        {MONTHS.map((name, i) => {
-          const mm = `${y}-${pad(i + 1)}`;
-          const n = events.filter((e) => e.date.startsWith(mm) && e.kind !== 'วันหยุด').length;
-          return (
-            <button key={mm} className={`mini panel ${mm === ym ? 'on' : ''}`} onClick={() => { setYm(mm); setPick(null); }}>
-              <div className="mini-head"><b>{name}</b>{n ? <span>{n} นัด</span> : <span className="dim">ว่าง</span>}</div>
-              <div className="mini-grid">
-                {DOW1.map((d) => <i key={d} className="dh">{d}</i>)}
-                {monthCells(y, i + 1).map((d) => {
-                  const list = byDate[d] || [];
-                  const out = !d.startsWith(mm);
-                  // ช่องของเดือนข้างเคียง = ช่องว่างเปล่า ไม่ระบายสี (ไม่งั้นนัดต้นเดือนหน้าไปโผล่ท้ายเดือนนี้)
-                  const cls = out ? 'out' : [
-                    d === today && 'today',
-                    list.some((e) => e.kind === 'วันหยุด') && 'hol',
-                    list.some((e) => e.kind !== 'วันหยุด') && 'busy',
-                  ].filter(Boolean).join(' ');
-                  return <i key={d} className={cls}>{out ? '' : Number(d.slice(8))}</i>;
-                })}
-              </div>
-            </button>
-          );
-        })}
-      </section>
+      {adding && (
+        <form className="card addform" onSubmit={add}>
+          <input autoFocus className="grow" placeholder="นัดอะไร เช่น ประชุมทีม Ads" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label="ชื่อนัด" />
+          <input type="date" value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} aria-label="วันที่" />
+          <input type="time" value={draft.time} onChange={(e) => setDraft({ ...draft, time: e.target.value })} aria-label="เวลา (ว่าง = ทั้งวัน)" />
+          <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })} aria-label="ประเภท">
+            {KINDS.map((k) => <option key={k}>{k}</option>)}
+          </select>
+          <button className="primary" type="submit">บันทึก</button>
+        </form>
+      )}
+      {err && <p className="err">{err}</p>}
 
-      {/* ── เพิ่มนัด */}
-      <form className="console panel" onSubmit={add}>
-        <span className="prompt" aria-hidden>&gt;</span>
-        <input className="grow" placeholder="เพิ่มนัดใหม่ เช่น ประชุมทีม Ads…" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label="ชื่อนัด" />
-        <input type="date" value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} aria-label="วันที่" />
-        <input type="time" value={draft.time} onChange={(e) => setDraft({ ...draft, time: e.target.value })} aria-label="เวลา (ว่าง = ทั้งวัน)" />
-        <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })} aria-label="ประเภท">
-          {KINDS.map((k) => <option key={k} value={k}>{KICON[k]} {k}</option>)}
-        </select>
-        <button className="go" type="submit">+ ลงตาราง</button>
-      </form>
-      <p className="hint">💬 สั่งผ่าน LINE ได้: “นัดหมอฟัน 15 ต.ค. 6 โมงเย็น” · 🔔 LINE เตือน: เช้า = วันนี้มีอะไร · 2 ทุ่ม = พรุ่งนี้มีอะไร · ก่อนนัด ~1 ชม.</p>
-      {err && <p className="err">⚠️ {err}</p>}
-
-      <div className="split">
-        {/* ── เดือน */}
-        <section className="month panel">
+      <div className="layout">
+        {/* ── ซ้าย: เดือน */}
+        <section className="card month">
           <div className="month-head">
-            <h2>{MONTHS[m - 1]} <span>{be(y)}</span></h2>
-            <div className="nav">
-              <button onClick={() => go(-1)} aria-label="เดือนก่อน">‹</button>
-              <button onClick={() => { setYm(today.slice(0, 7)); setPick(today); }}>วันนี้</button>
-              <button onClick={() => go(1)} aria-label="เดือนถัดไป">›</button>
-            </div>
+            <button className="icon" onClick={() => go(-1)} aria-label="เดือนก่อน">‹</button>
+            <h2>{MONTHS[m - 1]} {be(y)}</h2>
+            <button className="icon" onClick={() => go(1)} aria-label="เดือนถัดไป">›</button>
+            <button className="ghost" onClick={() => { setYm(today.slice(0, 7)); openDay(today); }}>วันนี้</button>
           </div>
+
+          <div className="chips" role="tablist" aria-label="เลือกเดือน">
+            {MSHORT.map((name, i) => {
+              const mm = `${y}-${pad(i + 1)}`;
+              const n = events.filter((e) => e.date.startsWith(mm) && e.kind !== 'วันหยุด').length;
+              return (
+                <button key={mm} role="tab" aria-selected={mm === ym} className={mm === ym ? 'on' : ''} onClick={() => { setYm(mm); setPick(null); }}>
+                  {name}{n ? <b>{n}</b> : null}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* จอใหญ่: ตาราง */}
           <div className="grid">
             {DOW.map((d, i) => <div key={d} className={`dow ${i === 0 || i === 6 ? 'we' : ''}`}>{d}</div>)}
             {monthCells(y, m).map((d) => {
               const list = byDate[d] || [];
               const out = !d.startsWith(ym);
+              const hol = list.some((e) => e.kind === 'วันหยุด');
               return (
                 <button
                   key={d}
-                  className={`cell ${out ? 'out' : ''} ${d === today ? 'today' : ''} ${pick === d ? 'picked' : ''} ${d < today ? 'past' : ''}`}
-                  onClick={() => { setPick(d); setDraft((x) => ({ ...x, date: d })); }}
+                  disabled={out}
+                  className={`cell ${out ? 'out' : ''} ${d === today ? 'today' : ''} ${pick === d ? 'picked' : ''} ${hol ? 'holiday' : ''}`}
+                  onClick={() => openDay(d)}
+                  aria-label={`${nice(d)} ${list.length ? `${list.length} รายการ` : 'ว่าง'}`}
                 >
-                  <span className="num">{Number(d.slice(8))}{d.slice(8) === '01' && <small> {MSHORT[Number(d.slice(5, 7)) - 1]}</small>}</span>
-                  {list.slice(0, 3).map((e) => (
-                    <span key={e.id} className={`ev ${KCLS[e.kind]}`}>
-                      <em>{e.title}</em>{e.time && <time>{e.time}</time>}
-                    </span>
+                  <span className="num">{Number(d.slice(8))}</span>
+                  {!out && list.slice(0, 2).map((e) => (
+                    <span key={e.id} className={`ev ${KCLS[e.kind]}`}>{e.time ? `${e.time} ` : ''}{e.title}</span>
                   ))}
-                  {list.length > 3 && <span className="more">+{list.length - 3}</span>}
+                  {!out && list.length > 2 && <span className="more">+{list.length - 2} รายการ</span>}
                 </button>
               );
             })}
           </div>
+
+          {/* มือถือ: รายการทั้งเดือน */}
+          <ol className="mlist">
+            {monthDays.length ? monthDays.map((d) => (
+              <li key={d} className={d === today ? 'today' : ''}>
+                <button className="mday" onClick={() => openDay(d)}>
+                  <b>{Number(d.slice(8))}</b>
+                  <small>{DOW[dow(d)]}</small>
+                </button>
+                <div>
+                  {byDate[d].map((e) => (
+                    <p key={e.id} className={`row ${KCLS[e.kind]}`}><span className="t">{e.time || 'ทั้งวัน'}</span>{e.title}</p>
+                  ))}
+                </div>
+              </li>
+            )) : <p className="muted pad">เดือนนี้ยังว่าง</p>}
+          </ol>
+
+          <div className="legend">
+            <span><i className="work" />งาน</span>
+            <span><i className="life" />ส่วนตัว</span>
+            <span><i className="hol" />วันหยุด</span>
+          </div>
         </section>
 
-        {/* ── ข้าง: วันที่เลือก / นัดที่กำลังจะถึง */}
+        {/* ── ขวา */}
         <aside className="side">
-          {pick && (
-            <section className="panel day">
-              <h3>{thaiDate(pick)} {be(Number(pick.slice(0, 4)))}</h3>
-              {(byDate[pick] || []).length ? (byDate[pick] || []).map((e) => (
-                <div key={e.id} className={`item ${KCLS[e.kind]}`}>
-                  <input defaultValue={e.title} onBlur={(x) => x.target.value.trim() && x.target.value !== e.title && save(e, { title: x.target.value })} aria-label="ชื่อนัด" />
-                  <div className="row">
-                    <input type="time" defaultValue={e.time || ''} onBlur={(x) => x.target.value !== (e.time || '') && save(e, { time: x.target.value })} aria-label="เวลา" />
-                    <select value={e.kind} onChange={(x) => save(e, { kind: x.target.value })} aria-label="ประเภท">
-                      {KINDS.map((k) => <option key={k} value={k}>{KICON[k]} {k}</option>)}
-                    </select>
-                    <button className="del" onClick={() => remove(e)} aria-label="ลบนัด">ลบ</button>
-                  </div>
-                </div>
-              )) : <p className="dim">ว่าง — พิมพ์นัดในช่องด้านบนได้เลย (ตั้งวันที่ให้แล้ว)</p>}
+          {pick && pick !== today && (
+            <section className="card">
+              <h3>{nice(pick)} <small>{when(today, pick)}</small></h3>
+              <DayList list={byDate[pick] || []} save={save} remove={remove} />
+              <button className="ghost full" onClick={() => setAdding(true)}>+ เพิ่มนัดวันนี้</button>
             </section>
           )}
-          <section className="panel agenda">
-            <h3>🗓️ 30 วันข้างหน้า</h3>
-            {upcoming.length ? upcoming.map((e) => {
-              const n = diffDays(today, e.date);
-              return (
-                <button key={e.id} className={`ag ${KCLS[e.kind]}`} onClick={() => { setYm(e.date.slice(0, 7)); setPick(e.date); }}>
-                  <span className="when">{n === 0 ? 'วันนี้' : n === 1 ? 'พรุ่งนี้' : `อีก ${n} วัน`}</span>
-                  <b>{KICON[e.kind]} {e.title}</b>
-                  <small>{thaiDate(e.date)}{e.time ? ` · ${e.time}` : ' · ทั้งวัน'}</small>
-                </button>
-              );
-            }) : <p className="dim">ไม่มีนัด</p>}
+
+          <section className="card hero">
+            <h3>วันนี้ <small>{nice(today)}</small></h3>
+            <DayList list={todays} save={save} remove={remove} empty="วันนี้ว่าง 🎉" />
           </section>
+
+          <section className="card">
+            <h3>เร็ว ๆ นี้ <small>14 วัน</small></h3>
+            {soon.length ? (
+              <ul className="soon">
+                {soon.map((e) => (
+                  <li key={e.id}>
+                    <button onClick={() => { setYm(e.date.slice(0, 7)); openDay(e.date); }}>
+                      <span className={`dot ${KCLS[e.kind]}`} />
+                      <span className="what">{e.title}<small>{nice(e.date)} · {e.time || 'ทั้งวัน'}</small></span>
+                      <span className="when">{when(today, e.date)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="muted">ไม่มีนัดใน 2 สัปดาห์นี้</p>}
+          </section>
+
+          <p className="hint">สั่งผ่าน LINE ได้ เช่น “นัดหมอฟัน 15 ธ.ค. 6 โมงเย็น” · LINE เตือนเช้า / 2 ทุ่มคืนก่อน / ก่อนนัด ~1 ชม.</p>
         </aside>
       </div>
     </main>
   );
 }
 
+// รายการนัดของวันหนึ่ง — กดชื่อแก้ได้เลย
+function DayList({ list, save, remove, empty = 'ว่าง' }) {
+  if (!list.length) return <p className="muted">{empty}</p>;
+  return (
+    <ul className="day">
+      {list.map((e) => (
+        <li key={e.id} className={KCLS[e.kind]}>
+          <input className="t" type="time" defaultValue={e.time || ''} onBlur={(x) => x.target.value !== (e.time || '') && save(e, { time: x.target.value })} aria-label="เวลา" />
+          <input className="name" defaultValue={e.title} onBlur={(x) => x.target.value.trim() && x.target.value !== e.title && save(e, { title: x.target.value })} aria-label="ชื่อนัด" />
+          <button className="x" onClick={() => remove(e)} aria-label={`ลบ ${e.title}`}>×</button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 const CSS = `
-html,body{background:#0b0d17}
-.sm{--bg:#0b0d17;--panel:#141827;--panel2:#1a1f33;--line:#272d4a;--ink:#e8ecff;--mute:#8b93b8;
---cyan:#3de0ff;--pink:#ff4fd8;--lime:#7cff6b;--gold:#ffc542;--red:#ff4d5e;--purple:#a974ff;
---disp:'Chakra Petch','Noto Sans Thai',system-ui,sans-serif;
-position:relative;min-height:100vh;background:var(--bg);color:var(--ink);font-family:'Noto Sans Thai',system-ui,sans-serif;
--webkit-font-smoothing:antialiased;padding:20px 16px 64px;overflow-x:hidden}
-.sm *{box-sizing:border-box}.sm h1,.sm h2,.sm h3{margin:0}
-.bg{position:fixed;inset:0;pointer-events:none;z-index:0;
-background:radial-gradient(900px 500px at 0% -10%,rgba(169,116,255,.16),transparent 60%),radial-gradient(800px 500px at 100% 0%,rgba(61,224,255,.12),transparent 60%),
-linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px) 0 0/100% 32px,linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px) 0 0/32px 100%}
-.sm>*:not(.bg){position:relative;z-index:1;max-width:1320px;margin-left:auto;margin-right:auto}
-.panel{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
-.sm input,.sm select,.sm button{font:inherit;color:var(--ink)}
-.sm input,.sm select{background:#0f1322;border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0;color-scheme:dark}
-.sm input:focus,.sm select:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 3px rgba(61,224,255,.18)}
-.sm button{cursor:pointer}.sm :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-.dim{color:var(--mute);font-size:13px}
+:root{--bg:#f5f6fa;--card:#fff;--ink:#1c1d26;--mute:#6b6f80;--line:#e6e8ef;--soft:#f0f2f7;
+--accent:#5b5bd6;--accent-soft:#ecebff;--work:#5b5bd6;--life:#16a37f;--hol:#e5484d;--hol-soft:#fdecec}
+@media (prefers-color-scheme:dark){:root{--bg:#111218;--card:#1a1b23;--ink:#ecedf3;--mute:#9a9db0;--line:#2a2c38;--soft:#22232d;
+--accent:#8b8bff;--accent-soft:#272747;--work:#8b8bff;--life:#3fcf9e;--hol:#ff6b6f;--hol-soft:#3a1f23}}
+html,body{background:var(--bg)}
+.cal{max-width:1180px;margin:0 auto;padding:24px 16px 56px;color:var(--ink);font-family:'Noto Sans Thai',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.cal *{box-sizing:border-box}.cal h1,.cal h2,.cal h3{margin:0}
+.cal input,.cal select,.cal button{font:inherit;color:var(--ink)}
+.cal input,.cal select{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:9px 11px;min-width:0}
+.cal input:focus,.cal select:focus{outline:2px solid var(--accent);outline-offset:-1px;background:var(--card)}
+.cal button{cursor:pointer}.cal :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+.muted{color:var(--mute);font-size:14px;margin:4px 0}.pad{padding:12px 4px}
+.primary{background:var(--accent);color:#fff !important;border:0;border-radius:10px;padding:9px 16px;font-weight:700}
+.ghost{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:7px 12px;font-weight:600}
+.full{width:100%;margin-top:10px}
+.err{color:var(--hol);font-size:14px}
 
-.hud{display:grid;grid-template-columns:1fr auto auto;gap:16px;align-items:center;padding:16px 18px;margin-bottom:14px}
-.tagline{margin:0;font:600 11px/1 var(--disp);letter-spacing:.14em;color:var(--purple)}
-.hud h1{font:700 26px/1.25 var(--disp);margin:4px 0 6px}.hud h1 span{color:var(--gold);font-size:18px;margin-left:6px}
-.sub{margin:0;color:var(--mute);font-size:14px}.sub b{color:var(--ink)}
-.stats{display:grid;grid-template-columns:repeat(3,minmax(92px,1fr));gap:8px}
-.stat{background:#0f1322;border:1px solid var(--line);border-radius:12px;padding:8px 10px}
-.stat b{display:block;font:700 20px/1.2 var(--disp)}.stat span{font-size:11px;color:var(--mute)}
-.links{display:grid;gap:6px;align-self:start}
-.links a{color:var(--cyan);text-decoration:none;font:600 13px var(--disp);white-space:nowrap}
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.eyebrow{margin:0 0 2px;color:var(--mute);font-size:13px}
+.top h1{font-size:28px;font-weight:800}
+.links{display:flex;gap:14px;align-items:center}
+.links a{color:var(--mute);text-decoration:none;font-weight:600;font-size:14px}.links a:hover{color:var(--accent)}
+.addform{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;padding:12px}
+.addform .grow{flex:1 1 240px}
 
-/* ทั้งปี */
-.year{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:14px}
-.mini{text-align:left;padding:10px;border-radius:14px;transition:transform .15s,border-color .15s}
-.mini:hover{transform:translateY(-2px);border-color:var(--purple)}
-.mini.on{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan),0 0 18px rgba(61,224,255,.3)}
-.mini-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
-.mini-head b{font:700 13px var(--disp)}.mini-head span{font:600 11px var(--disp);color:var(--pink)}.mini-head .dim{color:var(--mute);font-size:11px}
-.mini-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
-.mini-grid i{font-style:normal;font:500 9px/16px var(--disp);text-align:center;border-radius:4px;color:var(--mute)}
-.mini-grid i.dh{color:#5c6386}
-.mini-grid i.busy{background:var(--pink);color:#0b0d17;font-weight:700;box-shadow:0 0 6px rgba(255,79,216,.6)}
-.mini-grid i.hol{background:rgba(169,116,255,.35);color:var(--ink)}
-.mini-grid i.hol.busy{background:var(--pink)}
-.mini-grid i.today{outline:1px solid var(--cyan);color:var(--cyan);font-weight:700}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+.month-head{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.month-head h2{font-size:22px;font-weight:800;min-width:190px;text-align:center}
+.icon{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--soft);font-size:20px;line-height:1}
+.month-head .ghost{margin-left:auto}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px;scrollbar-width:thin}
+.chips button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:5px 12px;font-size:13px;color:var(--mute)}
+.chips button b{margin-left:5px;font-size:11px;background:var(--accent-soft);color:var(--accent);border-radius:99px;padding:1px 6px}
+.chips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chips button.on b{background:rgba(255,255,255,.25);color:#fff}
 
-/* คอนโซล */
-.console{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px}
-.prompt{font:700 20px var(--disp);color:var(--lime);padding:0 4px 0 6px;text-shadow:0 0 10px rgba(124,255,107,.7)}
-.console .grow{flex:1 1 240px;font-size:15px}
-.go{background:linear-gradient(135deg,var(--purple),var(--cyan));color:#0b0d17 !important;border:0;border-radius:10px;padding:9px 16px;font:700 14px var(--disp);box-shadow:0 0 18px rgba(169,116,255,.35)}
-.hint{margin:8px 4px 14px;font-size:12px;color:var(--mute)}.err{color:var(--red);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.dow{text-align:center;font-size:12px;font-weight:700;color:var(--mute);padding:4px 0}
+.dow.we{color:var(--hol)}
+.cell{min-height:96px;display:flex;flex-direction:column;gap:3px;align-items:stretch;text-align:left;
+background:var(--soft);border:1px solid transparent;border-radius:10px;padding:6px;transition:border-color .12s}
+.cell:hover:not(:disabled){border-color:var(--accent)}
+.cell.out{background:transparent;cursor:default}
+.cell.picked{border-color:var(--accent);background:var(--accent-soft)}
+.cell.holiday .num{color:var(--hol)}
+.num{font-weight:700;font-size:14px;width:26px;height:26px;display:grid;place-items:center;border-radius:99px}
+.cell.today .num{background:var(--accent);color:#fff}
+.ev{font-size:12px;line-height:1.35;border-radius:5px;padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff}
+.ev.work{background:var(--work)}.ev.life{background:var(--life)}.ev.hol{background:var(--hol-soft);color:var(--hol)}
+.more{font-size:11px;color:var(--mute);padding-left:4px}
+.legend{display:flex;gap:16px;margin-top:12px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.legend .work,.dot.work{background:var(--work)}.legend .life,.dot.life{background:var(--life)}.legend .hol,.dot.hol{background:var(--hol)}
 
-/* เดือน + ข้าง */
-.split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
-.month{padding:14px}
-.month-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
-.month-head h2{font:700 28px var(--disp)}.month-head h2 span{font-weight:500;color:var(--mute)}
-.nav{display:flex;gap:6px}.nav button{background:#0f1322;border:1px solid var(--line);border-radius:10px;padding:6px 12px;font:600 14px var(--disp)}
-.nav button:hover{border-color:var(--cyan);color:var(--cyan)}
-.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line);border-radius:10px;overflow:hidden}
-.dow{font:600 12px var(--disp);text-align:right;padding:6px 8px;color:var(--mute);border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:#10142a}
-.dow.we{color:var(--pink)}
-.cell{position:relative;min-height:104px;display:flex;flex-direction:column;gap:3px;align-items:stretch;text-align:left;background:transparent;
-border:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px;transition:background .12s}
-.cell:hover{background:rgba(61,224,255,.05)}
-.cell.out{opacity:.35}.cell.past .num{color:var(--mute)}
-.cell.picked{background:rgba(169,116,255,.12);box-shadow:inset 0 0 0 1px var(--purple)}
-.num{align-self:flex-end;font:600 15px var(--disp);padding:1px 6px;border-radius:99px}
-.num small{font-size:11px;color:var(--mute)}
-.cell.today .num{background:var(--cyan);color:#0b0d17;box-shadow:0 0 12px rgba(61,224,255,.7)}
-.ev{display:flex;justify-content:space-between;gap:4px;font-size:12px;line-height:1.35;border-radius:6px;padding:2px 6px;border-left:3px solid var(--pink);background:rgba(255,79,216,.1)}
-.ev em{font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ev time{flex:none;font:600 10px/1.6 var(--disp);color:var(--mute)}
-.ev.life{border-left-color:var(--lime);background:rgba(124,255,107,.08)}
-.ev.hol{border-left-color:var(--purple);background:rgba(169,116,255,.22);color:#dccbff}
-.more{font-size:11px;color:var(--mute);padding-left:6px}
-.side{display:grid;gap:12px}
-.side h3{font:700 15px var(--disp);margin-bottom:10px}
-.day,.agenda{padding:14px}
-.item{display:grid;gap:6px;padding:8px;border-radius:10px;margin-bottom:8px;background:#0f1322;border-left:3px solid var(--pink)}
-.item.life{border-left-color:var(--lime)}.item.hol{border-left-color:var(--purple)}
-.row{display:flex;gap:6px;flex-wrap:wrap}.row input,.row select{flex:1 1 90px;font-size:13px;padding:6px 8px}
-.del{background:none;border:0;color:var(--red) !important;font-size:12px}
-.ag{display:grid;grid-template-columns:64px 1fr;gap:0 8px;width:100%;text-align:left;background:none;border:0;border-bottom:1px dashed var(--line);padding:8px 2px}
-.ag .when{grid-row:span 2;font:700 12px var(--disp);color:var(--cyan);padding-top:2px}
-.ag b{font-size:14px;font-weight:600}.ag small{color:var(--mute);font-size:12px}
-.ag.hol .when{color:var(--purple)}.ag:hover b{color:var(--cyan)}
-@media (max-width:1100px){.year{grid-template-columns:repeat(4,minmax(0,1fr))}.split{grid-template-columns:1fr}.hud{grid-template-columns:1fr}}
-@media (max-width:640px){.year{grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:repeat(3,1fr)}
-.cell{min-height:64px;padding:3px}.ev time{display:none}.ev{font-size:10px;padding:1px 3px}.dow{font-size:10px;padding:4px}.month-head h2{font-size:22px}}
-@media (prefers-reduced-motion:reduce){.sm *{animation:none !important;transition:none !important}}
+.mlist{display:none;list-style:none;margin:0;padding:0}
+.mlist li{display:grid;grid-template-columns:52px 1fr;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.mlist li.today .mday{background:var(--accent);color:#fff}.mlist li.today .mday small{color:#fff}
+.mday{border:0;background:var(--soft);border-radius:12px;padding:6px 0;display:grid;place-items:center;align-self:start}
+.mday b{font-size:18px}.mday small{font-size:11px;color:var(--mute)}
+.row{margin:2px 0;font-size:15px;display:flex;gap:8px;border-left:3px solid var(--work);padding-left:8px}
+.row.life{border-color:var(--life)}.row.hol{border-color:var(--hol);color:var(--hol)}
+.row .t{color:var(--mute);font-size:13px;min-width:48px;padding-top:1px}
+
+.side{display:grid;gap:16px}
+.side h3{font-size:16px;font-weight:800;margin-bottom:10px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.side h3 small{font-size:13px;color:var(--mute);font-weight:500}
+.hero{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.day{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.day li{display:grid;grid-template-columns:88px 1fr 28px;gap:6px;align-items:center;border-left:3px solid var(--work);padding-left:8px}
+.day li.life{border-color:var(--life)}.day li.hol{border-color:var(--hol)}
+.day input{padding:6px 8px;font-size:14px;background:transparent;border-color:transparent}
+.day input:hover{border-color:var(--line)}
+.day .x{background:none;border:0;color:var(--mute);font-size:18px}.day .x:hover{color:var(--hol)}
+.soon{list-style:none;margin:0;padding:0}
+.soon button{width:100%;display:grid;grid-template-columns:10px 1fr auto;gap:10px;align-items:center;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:9px 0}
+.soon li:last-child button{border-bottom:0}
+.dot{width:10px;height:10px;border-radius:99px}
+.what{font-size:14px;font-weight:600;display:grid}.what small{font-weight:400;color:var(--mute);font-size:12px}
+.when{font-size:12px;color:var(--accent);font-weight:700;white-space:nowrap}
+.hint{font-size:12px;color:var(--mute);margin:0}
+
+@media (max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}.side{order:-1}}
+@media (max-width:640px){.grid,.legend{display:none}.mlist{display:block}.month-head h2{min-width:0;flex:1;font-size:19px}.top h1{font-size:24px}}
 `;

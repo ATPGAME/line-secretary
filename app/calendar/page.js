@@ -2,7 +2,7 @@ import { listEvents } from '@/lib/events';
 import Calendar from './Calendar';
 
 export const dynamic = 'force-dynamic';
-export const metadata = { title: 'Season Map' };
+export const metadata = { title: 'ตารางของฉัน' };
 
 export default async function CalendarPage({ searchParams }) {
   const { key, m } = await searchParams;
