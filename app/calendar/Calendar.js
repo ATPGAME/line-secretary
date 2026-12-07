@@ -247,10 +247,46 @@ export default function Calendar({ initial, startMonth, today, apiKey, botName }
             ) : <p className="muted">ไม่มีนัดใน 2 สัปดาห์นี้</p>}
           </section>
 
+          <IphoneSync apiKey={apiKey} />
+
           <p className="hint">สั่งผ่าน LINE ได้ เช่น “นัดหมอฟัน 15 ธ.ค. 6 โมงเย็น” · LINE เตือนเช้า / 2 ทุ่มคืนก่อน / ก่อนนัด ~1 ชม.</p>
         </aside>
       </div>
     </main>
+  );
+}
+
+// สมัครรับปฏิทินนี้ใน iPhone/Mac — webcal:// เปิดหน้าสมัครรับของ iOS ให้ทันที (อ่านอย่างเดียว อัปเดตเองราวชั่วโมงละครั้ง)
+function IphoneSync({ apiKey }) {
+  const [host, setHost] = useState('');
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setHost(window.location.host), []);
+  if (!host) return null;
+  const path = `${host}/api/ics${apiKey ? `?key=${apiKey}` : ''}`;
+  const local = /^(localhost|127\.)/.test(host);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(`https://${path}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
+  return (
+    <section className="card">
+      <h3>เชื่อมปฏิทิน iPhone <small>📱</small></h3>
+      {local ? (
+        <p className="muted">ต้องเปิดจากเว็บจริง (ไม่ใช่ localhost) iPhone ถึงจะดึงปฏิทินได้</p>
+      ) : (
+        <>
+          <a className="primary block" href={`webcal://${path}`}>เพิ่มลงปฏิทิน iPhone</a>
+          <button className="ghost full" onClick={copy}>{copied ? 'คัดลอกแล้ว ✓' : 'คัดลอกลิงก์'}</button>
+          <p className="muted small">
+            กดปุ่มบนจาก iPhone → “สมัครรับ” · หรือ ตั้งค่า → ปฏิทิน → บัญชี → เพิ่มบัญชี → อื่นๆ → เพิ่มปฏิทินที่สมัครรับ แล้ววางลิงก์
+            · แก้นัดที่หน้านี้หรือผ่าน LINE แล้ว iPhone อัปเดตตาม (อ่านอย่างเดียว)
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -287,6 +323,7 @@ html,body{background:var(--bg)}
 .primary{background:var(--accent);color:#fff !important;border:0;border-radius:10px;padding:9px 16px;font-weight:700}
 .ghost{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:7px 12px;font-weight:600}
 .full{width:100%;margin-top:10px}
+.block{display:block;text-align:center;text-decoration:none}.small{font-size:12px;line-height:1.6;margin-top:10px}
 .err{color:var(--hol);font-size:14px}
 
 .top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
